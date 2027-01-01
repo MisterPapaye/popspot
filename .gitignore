@@ -1,0 +1,8 @@
+gschemas.compiled
+# Jamais dans le dépôt : lecteur, clés et données locales
+soloist
+soloist.tar.gz
+player/
+credentials/
+.env*
+*.log

@@ -1,0 +1,18 @@
+[Unit]
+Description=Popspot - lecteur Spotify Soloist sans fenêtre
+After=pipewire.service pipewire-pulse.service
+# 10 = version expirée : la mise à jour relance ensuite le lecteur.
+OnFailure=popspot-update.service
+StartLimitIntervalSec=120
+StartLimitBurst=4
+
+[Service]
+ExecStart=%h/.local/share/popspot/soloist --device-name Popspot --data-dir %h/.local/share/popspot/player --cache-dir %h/.cache/popspot/audio --cache-size 1024 --initial-volume 60 --ws 127.0.0.1:0
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=10
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

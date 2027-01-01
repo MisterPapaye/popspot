@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.popspot" path="/org/gnome/shell/extensions/popspot/">
+    <key name="client-id" type="s"><default>''</default><summary>Client ID de l'application Spotify</summary></key>
+    <key name="auth-serial" type="i"><default>0</default><summary>Incrémenté à chaque connexion ou déconnexion</summary></key>
+    <key name="pinned" type="s"><default>'[]'</default><summary>Éléments épinglés sur l'accueil (JSON)</summary></key>
+    <key name="original-order" type="as"><default>[]</default><summary>Playlists à garder dans leur ordre d'origine</summary></key>
+    <key name="panel-box" type="s">
+      <choices><choice value="left"/><choice value="center"/><choice value="right"/></choices>
+      <default>'left'</default><summary>Zone de la barre</summary>
+    </key>
+    <key name="panel-index" type="i"><range min="0" max="20"/><default>1</default><summary>Position dans la zone</summary></key>
+    <key name="show-text" type="b"><default>true</default><summary>Afficher titre et artiste</summary></key>
+    <key name="text-width" type="i"><range min="80" max="600"/><default>260</default><summary>Largeur maximale du texte</summary></key>
+  </schema>
+</schemalist>

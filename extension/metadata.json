@@ -1,0 +1,9 @@
+{
+  "uuid": "popspot@local",
+  "name": "Popspot",
+  "description": "Spotify dans la barre du haut : lecture, recherche et bibliothèque, sans l'application Spotify. Le son est joué par Spotify Soloist (service utilisateur popspot.service).\n\nLe mode unlock-dialog garde les touches multimédia actives quand l'écran est verrouillé ; le bouton et la fenêtre y sont masqués.",
+  "shell-version": ["50"],
+  "session-modes": ["user", "unlock-dialog"],
+  "settings-schema": "org.gnome.shell.extensions.popspot",
+  "version-name": "1.0"
+}

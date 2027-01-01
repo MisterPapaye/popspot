@@ -1,0 +1,35 @@
+#!/usr/bin/bash
+# Installe ou met à jour Spotify Soloist (chaque version expire après 90 jours).
+set -euo pipefail
+umask 077
+case "$(uname -m)" in
+  x86_64) arch=x86_64 ;; aarch64) arch=arm64 ;; armv7l) arch=arm32 ;;
+  *) echo "Architecture non prise en charge" >&2; exit 1 ;;
+esac
+dest="${XDG_DATA_HOME:-$HOME/.local/share}/popspot"
+mkdir -p "$dest/player"
+tmp="$(mktemp -d "$dest/.maj.XXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+
+curl --fail --silent --show-error --location --proto '=https' --max-time 300 --retry 3 \
+  -o "$tmp/soloist.tar.gz" "https://soloist-builds.spotifycdn.com/soloist_release_${arch}.tar.gz"
+tar -xzf "$tmp/soloist.tar.gz" -C "$tmp" --no-same-owner soloist
+[[ -f "$tmp/soloist" && ! -L "$tmp/soloist" ]]
+chmod 755 "$tmp/soloist"
+new="$("$tmp/soloist" --version)"
+old="$("$dest/soloist" --version 2>/dev/null || true)"
+if [[ "$new" == "$old" ]]; then
+  echo "Déjà à jour : $new"
+else
+  # Renommage atomique : le lecteur en cours n'est pas coupé, la nouvelle
+  # version sert au prochain démarrage.
+  mv -f -- "$tmp/soloist" "$dest/soloist"
+  echo "Installé : $new"
+  updated=1
+fi
+# Relancer le lecteur seulement s'il était arrêté en échec ET que la version a
+# changé : sinon une clé absente ferait boucler service et mise à jour.
+if [[ -n "${updated:-}" ]] && systemctl --user is-failed --quiet popspot.service; then
+  systemctl --user reset-failed popspot.service
+  systemctl --user start popspot.service
+fi

@@ -1,0 +1,6 @@
+[Unit]
+Description=Popspot - mise à jour de Spotify Soloist
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/gnome-shell/extensions/popspot@local/bin/popspot-update
