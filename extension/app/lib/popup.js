@@ -231,12 +231,12 @@ function openButton(popup, page, data, props) {
     });
     b.connect('clicked', (_b, button) => {
         if (button === Clutter.BUTTON_SECONDARY)
-            popup.showMenu(data, page);
+            popup.showMenu(data, page, null, b);
         else
-            popup.activate(data, page);
+            popup.activate(data, page, b);
     });
     // Touche Menu ou Maj+F10.
-    b.connect('popup-menu', () => popup.showMenu(data, page, b));
+    b.connect('popup-menu', () => popup.showMenu(data, page, b, b));
     b.connect('key-focus-in', () => popup.scrollTo(b));
     b.connect('notify::hover', () => popup.prefetch(b.hover ? data : null));
     return b;
@@ -249,6 +249,34 @@ function coverFor(popup, data, size, extra = '') {
     cover.setUrl(size > 60 ? data.image : data.thumb || data.image).catch(() => {});
     return cover;
 }
+
+// Poignée d'une ligne de la file : la faire glisser pour la déplacer.
+const DragHandle = GObject.registerClass(gtype('DragHandle'),
+class PopspotDragHandle extends St.Bin {
+    _init(row, popup) {
+        super._init({
+            style_class: 'popspot-handle', reactive: true, track_hover: true, y_align: MID,
+            child: new St.Icon({icon_name: 'list-drag-handle-symbolic', icon_size: 16}),
+            accessible_name: 'Glisser pour déplacer',
+        });
+        const pan = new Clutter.PanGesture();
+        pan.set_begin_threshold(0);
+        pan.connect('recognize', () => {
+            this._grab = global.stage.grab(this);
+            popup.dragBegin(row, pan.get_centroid_abs().y);
+        });
+        pan.connect('pan-update', () => popup.dragMove(pan.get_centroid_abs().y));
+        const finish = done => {
+            this._grab?.dismiss();
+            this._grab = null;
+            popup.dragEnd(done);
+        };
+        pan.connect('end', () => finish(true));
+        pan.connect('cancel', () => finish(false));
+        this.connect('destroy', () => this._grab && finish(false));
+        this.add_action(pan);
+    }
+});
 
 const Row = GObject.registerClass(gtype('Row'),
 class PopspotRow extends St.BoxLayout {
@@ -269,17 +297,21 @@ class PopspotRow extends St.BoxLayout {
             content.add_child(label(fmtDate(data.added), 'popspot-dim', {y_align: MID}));
         if (data.duration)
             content.add_child(label(fmt(data.duration), 'popspot-dim', {y_align: MID}));
-        this.add_child(openButton(popup, page, data, {
+        const main = openButton(popup, page, data, {
             child: content, x_expand: true, style_class: 'popspot-row-main', reactive: !data.disabled,
-        }));
+        });
+        this.add_child(main);
+        // Dans la file, au clavier : Suppr retire, Alt+flèches déplace.
+        if (data.queued)
+            main.connect('key-press-event', (_b, event) => popup.queueKey(this, event));
         let action = null;
         if (data.kind !== 'track') {
             action = this.play = iconButton('media-playback-start-symbolic', 'Lire', () => popup.toggle(data));
-        } else if (!data.disabled && !data.queued) {
-            action = iconButton('list-add-symbolic', 'Ajouter à la file', () => {
-                if (popup.soloist.enqueue(data.uri))
-                    popup.toast(`Ajouté à la file : ${data.title}`);
-            });
+        } else if (data.queued) {
+            action = iconButton('window-close-symbolic', 'Retirer de la file', () => popup.removeQueued(this));
+            this.add_child(new DragHandle(this, popup));
+        } else if (!data.disabled) {
+            action = iconButton('list-add-symbolic', 'Ajouter à la file', () => popup.enqueue(data));
         }
         if (action) {
             this.add_child(action);
@@ -398,6 +430,7 @@ class Page {
         this._stop();
         this.box.destroy_all_children();
         this.items = [];
+        this._list = false;
         const steps = blocks.flatMap(b => this._steps(b));
         if (keep) {
             // Remplacer sur place : tout construire, puis retrouver la position.
@@ -408,6 +441,43 @@ class Page {
             this.adj.value = 0;
             this._run(steps);
         }
+    }
+
+    // Liste modifiable : les lignes déjà construites sont gardées et déplacées,
+    // la position de défilement ne bouge pas.
+    setList(head, rows) {
+        const sig = JSON.stringify([head, rows]);
+        if (sig === this._sig)
+            return;
+        this._pending = null;
+        this._sig = sig;
+        this._stop();
+        if (!this._list) {
+            this.box.destroy_all_children();
+            this.items = [];
+            this._list = true;
+        }
+        const pool = new Map();
+        for (const row of this.items) {
+            const key = JSON.stringify(row.data);
+            pool.set(key, [...pool.get(key) ?? [], row]);
+        }
+        this._head?.destroy();
+        this._head = this._steps(head)[0]();
+        this._head.connect('destroy', () => (this._head = null));
+        this.box.insert_child_at_index(this._head, 0);
+        this.items = rows.map((data, i) => {
+            const row = pool.get(JSON.stringify(data))?.shift() ?? new Row(data, this.popup, this);
+            row.remove_transition('translation-y');
+            row.translation_y = 0;
+            if (!row.get_parent())
+                this.box.insert_child_at_index(row, i + 1);
+            else
+                this.box.set_child_at_index(row, i + 1);
+            return row;
+        });
+        [...pool.values()].flat().forEach(row => row.destroy());
+        this.popup.markCurrent(this);
     }
 
     applyPending(keep = false) {
@@ -477,11 +547,11 @@ class Page {
             return [() => {
                 const box = new St.BoxLayout({style_class: 'popspot-heading', x_expand: true});
                 box.add_child(label(b.text, 'popspot-heading-text', {x_expand: true, y_align: MID}));
-                if (b.action) {
+                for (const {label: text, action} of b.actions ?? (b.action ? [b] : [])) {
                     const btn = new St.Button({
-                        label: b.label, style_class: 'popspot-link', can_focus: true, y_align: MID,
+                        label: text, style_class: 'popspot-link', can_focus: true, y_align: MID,
                     });
-                    btn.connect('clicked', () => p.action(b.action));
+                    btn.connect('clicked', () => p.action(action));
                     box.add_child(btn);
                 }
                 return box;
@@ -508,10 +578,11 @@ class Page {
 
 export const Popup = GObject.registerClass(gtype('Popup'),
 class PopspotPopup extends St.BoxLayout {
-    _init({soloist, api, covers, library, dir, openPrefs, onTint, authorize}) {
+    _init({soloist, api, queue, covers, library, dir, openPrefs, onTint, authorize}) {
         super._init({style_class: 'popspot', orientation: VERTICAL});
         this.soloist = soloist;
         this.api = api;
+        this.queue = queue;
         this.covers = covers;
         this._library = library;
         this._openPrefs = openPrefs;
@@ -541,12 +612,23 @@ class PopspotPopup extends St.BoxLayout {
         soloist.connectObject(
             'changed', (_o, what) => this._onPlayer(what),
             'error', (_o, msg) => this.toast(msg), this);
+        queue.tailProvider = (known, last) => this._queueTail(known, last);
+        queue.connectObject(
+            'begin', () => (this._queueRow = this._contextRow),
+            'changed', () => this._update('queue'),
+            'applied', (_o, uris) => {
+                this._started = this._queueRow ? {data: this._queueRow, uris: new Set(uris)} : null;
+                this._syncContext();
+            },
+            'error', (_o, msg) => this.toast(`File non appliquée : ${msg}`), this);
         library.connectObject('updated', (_o, key) => this._onData(key), this);
         this.connect('destroy', () => {
             this._gone = true;
             Object.values(this._timers).forEach(id => id && GLib.source_remove(id));
             this._timers = {};
             soloist.disconnectObject(this);
+            queue.tailProvider = null;
+            queue.disconnectObject(this);
             library.disconnectObject(this);
         });
         this._onPlayer('all');
@@ -981,6 +1063,10 @@ class PopspotPopup extends St.BoxLayout {
         const page = this._pages[id] ?? (create ? this._getPage(id) : null);
         if (!page)
             return;
+        if (id === 'queue' && this.queue.items.length) {
+            this._updateQueue(page);
+            return;
+        }
         const blocks = this._blocks(id);
         if (blocks) {
             if (id === 'liked') {
@@ -1055,10 +1141,7 @@ class PopspotPopup extends St.BoxLayout {
             return list(lib.data('recent')?.tracks, 'Rien d\'écouté récemment',
                 d => [{type: 'rows', items: d}]);
         case 'queue':
-            return list(this.soloist.queue.map(t => ({
-                kind: 'track', queued: true, uri: t.uri, title: t.name,
-                subtitle: t.artists.join(', '), image: t.cover, duration: t.duration,
-            })), 'La file est vide', d => [{type: 'heading', text: 'À suivre'}, {type: 'rows', items: d}]);
+            return [{type: 'message', text: 'La file est vide'}];
         }
         return null;
     }
@@ -1101,6 +1184,11 @@ class PopspotPopup extends St.BoxLayout {
         const [verb, arg] = name.split(':');
         if (verb === 'tab') {
             this._openTab(arg);
+        } else if (verb === 'queue') {
+            if (arg === 'reset')
+                this.queue.reset();
+            else
+                this.queue.clearAdded();
         } else if (verb === 'suggest') {
             const page = this._page;
             this._library.refresh('suggest', true)
@@ -1247,6 +1335,163 @@ class PopspotPopup extends St.BoxLayout {
         return page._add(box);
     }
 
+    /* ---------- file d'attente ---------- */
+
+    _updateQueue(page) {
+        // Ne pas bouger les lignes pendant un glisser.
+        if (this._drag) {
+            this._drag.stale = true;
+            return;
+        }
+        const items = this.queue.items;
+        const actions = [];
+        if (this.queue.edited)
+            actions.push({label: 'Annuler les changements', action: 'queue:reset'});
+        else if (items.some(t => t.source === 'queue'))
+            actions.push({label: 'Vider mes ajouts', action: 'queue:clear'});
+        page.setList({type: 'heading', text: 'À suivre', actions}, items.map(t => ({
+            kind: 'track', queued: true, uri: t.uri, title: t.name,
+            subtitle: t.artists.join(', '), image: t.cover, duration: t.duration,
+        })));
+    }
+
+    _entryFor(data) {
+        return {
+            uri: data.uri, type: 'track', name: data.title, artists: data.subtitle ? [data.subtitle] : [],
+            cover: data.image, duration: data.duration,
+        };
+    }
+
+    enqueue(data) {
+        if (this.queue.add(this._entryFor(data)))
+            this.toast(`Ajouté à la file : ${data.title}`);
+    }
+
+    _queueIndex(row) {
+        return this._pages.queue?.items.indexOf(row) ?? -1;
+    }
+
+    removeQueued(row) {
+        const i = this._queueIndex(row);
+        if (i < 0 || this._drag)
+            return;
+        // Garder le clavier dans la liste.
+        const items = this._pages.queue.items;
+        const near = row.contains(global.stage.get_key_focus()) ? items[i + 1] ?? items[i - 1] : null;
+        near?.get_first_child().grab_key_focus();
+        this.queue.remove(i);
+    }
+
+    moveQueued(row, to) {
+        const i = this._queueIndex(row);
+        if (i >= 0 && !this._drag && to >= 0 && to < this.queue.items.length && to !== i)
+            this.queue.move(i, to);
+    }
+
+    queueKey(row, event) {
+        const key = event.get_key_symbol();
+        const alt = event.get_state() & Clutter.ModifierType.MOD1_MASK;
+        if (key === Clutter.KEY_Delete)
+            this.removeQueued(row);
+        else if (alt && key === Clutter.KEY_Up)
+            this.moveQueued(row, this._queueIndex(row) - 1);
+        else if (alt && key === Clutter.KEY_Down)
+            this.moveQueued(row, this._queueIndex(row) + 1);
+        else
+            return Clutter.EVENT_PROPAGATE;
+        return Clutter.EVENT_STOP;
+    }
+
+    dragBegin(row, y) {
+        const page = this._pages.queue;
+        const from = this._queueIndex(row);
+        if (from < 0)
+            return;
+        const [a, b] = page.items;
+        this._drag = {
+            page, row, from, to: from, y, start: y, scroll: page.adj.value,
+            step: b ? b.get_allocation_box().y1 - a.get_allocation_box().y1 : row.height,
+        };
+        row.add_style_class_name('dragging');
+        // Près du bord, la liste défile toute seule.
+        this._timer('drag', 16, () => {
+            const d = this._drag;
+            const [, top] = page.actor.get_transformed_position();
+            const edge = d.y < top + 36 ? -7 : d.y > top + page.actor.height - 36 ? 7 : 0;
+            if (edge) {
+                page.adj.value += edge;
+                this.dragMove(d.y);
+            }
+            return true;
+        });
+    }
+
+    dragMove(y) {
+        const d = this._drag;
+        if (!d)
+            return;
+        d.y = y;
+        const last = d.page.items.length - 1;
+        const dy = Math.max(-d.from * d.step, Math.min((last - d.from) * d.step,
+            y - d.start + d.page.adj.value - d.scroll));
+        d.row.translation_y = dy;
+        const to = d.from + Math.round(dy / d.step);
+        if (to === d.to)
+            return;
+        d.to = to;
+        d.page.items.forEach((row, i) => {
+            if (row === d.row)
+                return;
+            const shift = i > d.from && i <= to ? -d.step : i < d.from && i >= to ? d.step : 0;
+            if ((row._shift ?? 0) !== shift) {
+                row._shift = shift;
+                row.ease({translation_y: shift, duration: 130, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+            }
+        });
+    }
+
+    dragEnd(done) {
+        const d = this._drag;
+        if (!d)
+            return;
+        this._drag = null;
+        this._clearTimer('drag');
+        if (this._gone)
+            return;
+        d.row.remove_style_class_name('dragging');
+        d.page.items.forEach(row => {
+            row.remove_transition('translation-y');
+            row.translation_y = 0;
+            row._shift = 0;
+        });
+        // La file a avancé pendant le geste : retrouver le titre déplacé.
+        const late = d.stale && this.queue.items[d.from]?.uri !== d.row.data.uri;
+        if (done && !late && d.to !== d.from)
+            this.queue.move(d.from, d.to);
+        else if (d.stale)
+            this._update('queue');
+    }
+
+    // Ce que joue la playlist après les titres annoncés par le lecteur.
+    async _queueTail(known, last) {
+        const row = this._queueRow;
+        if (!row)
+            return [];
+        const own = this._started?.data.uri === row.uri;
+        const uris = own ? [...this._started.uris]
+            : row.kind === 'liked' ? await this._library.playOrder(row)
+                : ['playlist', 'album'].includes(row.kind)
+                    ? (await this._library.openDetail(row)).rows.filter(r => !r.disabled).map(r => r.uri) : [];
+        if (!this.soloist.shuffle)
+            return uris.includes(last) ? uris.slice(uris.lastIndexOf(last) + 1) : [];
+        const rest = uris.filter(u => !known.has(u));
+        for (let i = rest.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [rest[i], rest[j]] = [rest[j], rest[i]];
+        }
+        return rest;
+    }
+
     /* ---------- clic droit ---------- */
 
     closeMenu() {
@@ -1255,7 +1500,7 @@ class PopspotPopup extends St.BoxLayout {
         return open;
     }
 
-    async showMenu(data, page, anchor = null) {
+    async showMenu(data, page, anchor = null, source = null) {
         const lib = this._library;
         const track = data.kind === 'track';
         const current = this._playingFrom === data.uri && this.soloist.playing;
@@ -1286,13 +1531,19 @@ class PopspotPopup extends St.BoxLayout {
 
         const song = data.uri.startsWith('spotify:track:');
         const build = (liked, editable) => [
-            ...page ? [{text: 'Lire', icon: 'media-playback-start-symbolic', run: () => this.activate(data, page)}] : [],
-            {
-                text: 'Ajouter à la file d\'attente', icon: 'list-add-symbolic', run: () => {
-                    if (this.soloist.enqueue(data.uri))
-                        this.toast(`Ajouté à la file : ${data.title}`);
+            ...page ? [{text: 'Lire', icon: 'media-playback-start-symbolic', run: () => this.activate(data, page, source)}] : [],
+            ...data.queued ? [
+                {text: 'Jouer juste après', icon: 'go-top-symbolic', run: () => this.moveQueued(source.get_parent(), 0)},
+                {text: 'Retirer de la file', icon: 'window-close-symbolic', run: () => this.removeQueued(source.get_parent())},
+            ] : [
+                {
+                    text: 'Jouer juste après', icon: 'go-top-symbolic', run: () => {
+                        if (this.queue.addNext(this._entryFor(data)))
+                            this.toast(`À suivre : ${data.title}`);
+                    },
                 },
-            },
+                {text: 'Ajouter à la file d\'attente', icon: 'list-add-symbolic', run: () => this.enqueue(data)},
+            ],
             {text: 'Ajouter à une playlist', icon: 'view-list-symbolic', arrow: true, run: () => this._pickPlaylist(data)},
             {
                 text: liked ? 'Retirer des titres likés' : 'Ajouter aux titres likés',
@@ -1345,7 +1596,7 @@ class PopspotPopup extends St.BoxLayout {
     async _queueAlbum(data) {
         await this._try(async () => {
             const {rows} = await this._library.openDetail(data);
-            rows.filter(r => !r.disabled).forEach(r => this.soloist.enqueue(r.uri));
+            rows.filter(r => !r.disabled).forEach(r => this.queue.add(this._entryFor(r)));
             return `Ajouté à la file : ${data.title}`;
         });
     }
@@ -1575,6 +1826,7 @@ class PopspotPopup extends St.BoxLayout {
             this.toast('Le lecteur n\'est pas encore prêt');
             return;
         }
+        this.queue.reset();
         if (shuffle !== this.soloist.shuffle)
             this.soloist.setShuffle(shuffle);
         this._started = null;
@@ -1613,9 +1865,15 @@ class PopspotPopup extends St.BoxLayout {
         }
     }
 
-    activate(data, page) {
+    activate(data, page, button = null) {
         if (data.kind !== 'track') {
             this._openDetail(data);
+            return;
+        }
+        if (data.queued) {
+            const i = this._queueIndex(button?.get_parent());
+            if (i >= 0)
+                this.queue.jump(i);
             return;
         }
         const source = page.key === 'liked' ? LIKED
@@ -1626,6 +1884,7 @@ class PopspotPopup extends St.BoxLayout {
             this.toast('Le lecteur n\'est pas encore prêt');
             return;
         } else {
+            this.queue.reset();
             this._started = null;
             this.soloist.play(data.uri);
         }

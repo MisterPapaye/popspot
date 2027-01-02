@@ -13,6 +13,7 @@ import {CoverCache} from './lib/covers.js';
 import {Library} from './lib/library.js';
 import {MprisServer} from './lib/mpris.js';
 import {Popup} from './lib/popup.js';
+import {QueueEditor} from './lib/queue.js';
 import {SoloistClient} from './lib/soloist.js';
 
 // Nom propre à chaque version : deux versions peuvent cohabiter dans le Shell.
@@ -20,7 +21,7 @@ const gtype = name => ({GTypeName: `Popspot_${import.meta.url.match(/releases\/(
 
 const Indicator = GObject.registerClass(gtype('Indicator'),
 class PopspotIndicator extends PanelMenu.Button {
-    _init({soloist, api, covers, library, settings, dir, openPrefs, authorize}) {
+    _init({soloist, api, queue, covers, library, settings, dir, openPrefs, authorize}) {
         super._init(0.5, 'Popspot');
         this._soloist = soloist;
         this._covers = covers;
@@ -48,7 +49,7 @@ class PopspotIndicator extends PanelMenu.Button {
         this.add_action(middle);
 
         this.popup = new Popup({
-            soloist, api, covers, library, dir,
+            soloist, api, queue, covers, library, dir,
             onTint: rgb => this._tint(rgb),
             authorize: () => {
                 this.menu.close();
@@ -138,6 +139,7 @@ export default class App {
         this._settings = this._ext.getSettings();
         this._soloist = new SoloistClient();
         this._api = new SpotifyApi(this._settings);
+        this._queue = new QueueEditor(this._soloist, this._api);
         this._covers = new CoverCache();
         this._library = new Library(this._api, this._settings);
         this._mpris = new MprisServer(this._soloist, () => this._indicator?.menu.open());
@@ -158,6 +160,7 @@ export default class App {
         this._indicator = new Indicator({
             soloist: this._soloist,
             api: this._api,
+            queue: this._queue,
             covers: this._covers,
             library: this._library,
             settings: this._settings,
@@ -214,6 +217,8 @@ export default class App {
         this._settings.disconnectObject(this);
         this._indicator.destroy();
         this._indicator = null;
+        this._queue.destroy();
+        this._queue = null;
         this._mpris.destroy();
         this._mpris = null;
         this._soloist.destroy();

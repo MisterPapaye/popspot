@@ -130,3 +130,8 @@
 .popspot-menu-item.danger { color: #ff8f8f; }
 .popspot-menu-row { spacing: 12px; }
 .popspot-menu-line { height: 1px; margin: 5px 8px; background-color: rgba(255,255,255,0.1); }
+
+/* File d'attente */
+.popspot-handle { padding: 10px 7px; border-radius: 8px; color: rgba(255,255,255,0.4); }
+.popspot-handle:hover { color: #fff; background-color: rgba(255,255,255,0.1); }
+.popspot-row.dragging { background-color: rgba(255,255,255,0.26); }

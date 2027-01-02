@@ -54,6 +54,7 @@ GNOME garde en mémoire le code déjà chargé. L'installateur copie donc `exten
 | `extension/app/lib/library.js` | bibliothèque, cache, tri, suggestions |
 | `extension/app/lib/api.js` | API web Spotify et connexion |
 | `extension/app/lib/soloist.js` | dialogue avec le lecteur |
+| `extension/app/lib/queue.js` | file d'attente modifiable |
 | `extension/app/lib/mpris.js` | touches multimédia |
 | `extension/app/lib/covers.js` | pochettes |
 | `extension/prefs.js` | préférences |

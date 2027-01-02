@@ -6,7 +6,7 @@ import {EventEmitter} from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {PLAYER_DIR} from './paths.js';
 
-const QUEUE_LIMIT = 40;
+const QUEUE_LIMIT = 100;
 
 export function entityInfo(entity) {
     if (!entity?.uri)
@@ -64,6 +64,9 @@ export class SoloistClient extends EventEmitter {
         this.shuffle = false;
         this.repeat = 'off';
         this.queue = [];
+        this.previous = [];
+        // Faux quand la musique joue sur un autre appareil.
+        this.active = true;
         this._position = {position_ms: 0, timestamp_ms: 0, speed: 0};
         this._fullQueueAsked = false;
     }
@@ -171,6 +174,7 @@ export class SoloistClient extends EventEmitter {
         case 'auth_state': {
             const was = this.loggedIn;
             this.loggedIn = !!msg.logged_in;
+            this.active = msg.is_active !== false;
             if (this.loggedIn && !was) {
                 this._send('get_state');
                 this._send('get_queue', {limit: QUEUE_LIMIT});
@@ -184,12 +188,17 @@ export class SoloistClient extends EventEmitter {
         }
         case 'playback_state':
             this.status = msg.status ?? 'idle';
+            this.active = msg.is_active !== false;
             this.track = entityInfo(msg.item);
             this.context = entityInfo(msg.context);
             this.volume = msg.volume ?? this.volume;
             this._setOptions(msg.options);
             if (msg.position)
                 this._position = msg.position;
+            this.emit('changed', 'all');
+            break;
+        case 'device_changed':
+            this.active = msg.is_active !== false;
             this.emit('changed', 'all');
             break;
         case 'track_changed':
@@ -224,9 +233,11 @@ export class SoloistClient extends EventEmitter {
             break;
         case 'queue_changed': {
             const upcoming = msg.upcoming ?? [];
-            this.queue = upcoming
+            const entries = list => list
                 .map(e => ({...entityInfo(e.item), source: e.source}))
                 .filter(e => e.uri);
+            this.queue = entries(upcoming);
+            this.previous = entries(msg.previous ?? []);
             // Les diffusions sont limitées à 10 titres : demander la suite.
             if (upcoming.length === 10 && !this._fullQueueAsked) {
                 this._fullQueueAsked = true;
@@ -269,7 +280,12 @@ export class SoloistClient extends EventEmitter {
         return this.playing ? this.pause() : this.play();
     }
 
+    // onNext : la file modifiée peut prendre la main (voir queue.js).
     next() {
+        return this.onNext?.() || this.skip();
+    }
+
+    skip() {
         return this._send('skip_next');
     }
 

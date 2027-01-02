@@ -285,22 +285,27 @@ export class SpotifyApi {
     }
 
     // Liste explicite : garantit l'ordre de lecture affiché.
-    async playUris(deviceName, uris) {
+    async playUris(deviceName, uris, position = 0) {
+        const at = position ? {position_ms: position} : {};
         try {
-            await this._playOn(deviceName, {uris: uris.slice(0, 300)});
+            await this._playOn(deviceName, {uris: uris.slice(0, 300), ...at});
         } catch (e) {
             if (e.status !== 400 && e.status !== 413)
                 throw e;
-            await this._playOn(deviceName, {uris: uris.slice(0, 100)});
+            await this._playOn(deviceName, {uris: uris.slice(0, 100), ...at});
+        }
+    }
+
+    async findDevice(deviceName) {
+        if (!this._deviceId) {
+            const {devices} = await this.get('/me/player/devices');
+            this._deviceId = devices.find(d => d.name === deviceName)?.id ?? null;
         }
     }
 
     async _playOn(deviceName, body) {
         const attempt = async () => {
-            if (!this._deviceId) {
-                const {devices} = await this.get('/me/player/devices');
-                this._deviceId = devices.find(d => d.name === deviceName)?.id ?? null;
-            }
+            await this.findDevice(deviceName);
             if (!this._deviceId)
                 throw new ApiError(404, 'Lecteur introuvable');
             await this.request('PUT', '/me/player/play',
