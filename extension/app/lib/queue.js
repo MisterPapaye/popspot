@@ -29,6 +29,7 @@ export class QueueEditor extends EventEmitter {
         this._timer = 0;
         this._natives = [];
         this._track = soloist.track?.uri;
+        this._entry = soloist.track;
         soloist.connectObject('changed', (_s, what) => this._onPlayer(what), this);
         soloist.onNext = () => this._next();
     }
@@ -51,7 +52,7 @@ export class QueueEditor extends EventEmitter {
             // Requête préalable faite maintenant, pas à la fin du titre.
             this._api.findDevice(DEVICE_NAME).catch(() => {});
             this._context = s.context?.uri;
-            const known = new Set([...s.previous, ...s.queue, ...s.track ? [s.track] : []].map(e => e.uri));
+            const known = new Set([...s.history, ...s.queue, ...s.track ? [s.track] : []].map(e => e.uri));
             this._tail = s.queue.length >= LONG_QUEUE && this.tailProvider
                 ? this.tailProvider(known, s.queue.at(-1).uri).catch(() => []) : Promise.resolve([]);
         }
@@ -245,6 +246,7 @@ export class QueueEditor extends EventEmitter {
         if (all && (!s.loggedIn || !s.active)) {
             // Musique partie sur un autre appareil : ne pas la reprendre.
             this._track = s.track?.uri;
+            this._entry = s.track;
             this.reset();
             return;
         }
@@ -267,20 +269,26 @@ export class QueueEditor extends EventEmitter {
             }
         }
         if ((all || what === 'track') && s.track?.uri !== this._track) {
+            const left = this._entry;
             this._track = s.track?.uri;
-            this._onTrack(this._track);
+            this._entry = s.track;
+            this._onTrack(this._track, left);
         }
         if (['all', 'track', 'status', 'position', 'queue', 'options'].includes(what))
             this._schedule();
     }
 
-    _onTrack(uri) {
+    _onTrack(uri, left) {
         if (!this._plan || this._busy)
             return;
         if (uri === this._landing) {
             this._landing = null;
         } else if (uri === this._plan[0]?.uri) {
             this._plan = this._plan.slice(1);
+            this.emit('changed');
+        } else if (left && (this._soloist.queue[0]?.uri === left.uri || this._soloist.history.at(-1)?.uri === uri)) {
+            // Retour en arrière : le titre quitté redevient le suivant.
+            this._plan = [{...left, source: 'context'}, ...this._plan];
             this.emit('changed');
         } else if (this._plan.length && this._natives.includes(uri)) {
             // « Suivant » depuis un autre appareil : reprendre la bonne suite.

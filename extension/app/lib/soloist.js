@@ -64,7 +64,7 @@ export class SoloistClient extends EventEmitter {
         this.shuffle = false;
         this.repeat = 'off';
         this.queue = [];
-        this.previous = [];
+        this.history = [];
         // Faux quand la musique joue sur un autre appareil.
         this.active = true;
         this._position = {position_ms: 0, timestamp_ms: 0, speed: 0};
@@ -237,7 +237,7 @@ export class SoloistClient extends EventEmitter {
                 .map(e => ({...entityInfo(e.item), source: e.source}))
                 .filter(e => e.uri);
             this.queue = entries(upcoming);
-            this.previous = entries(msg.previous ?? []);
+            this.history = entries(msg.previous ?? []);
             // Les diffusions sont limitées à 10 titres : demander la suite.
             if (upcoming.length === 10 && !this._fullQueueAsked) {
                 this._fullQueueAsked = true;
