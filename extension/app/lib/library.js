@@ -486,11 +486,13 @@ export class Library extends EventEmitter {
     }
 
     async search(q) {
+        // Pas de market=from_token ici : la recherche exigerait alors
+        // l'autorisation user-read-private. 10 est le maximum accepté.
         const r = await this._api.get('/search',
-            {q, type: 'track,artist,album,playlist', limit: 6, market: 'from_token'});
+            {q, type: 'track,artist,album,playlist', limit: 10});
         const rows = (list, map, n) => (list?.items ?? []).filter(Boolean).slice(0, n).map(map);
         const result = {
-            tracks: rows(r.tracks, t => trackRow(t), 6),
+            tracks: rows(r.tracks, t => trackRow(t), 10),
             artists: rows(r.artists, artistRow, 4),
             albums: rows(r.albums, albumRow, 4),
             playlists: rows(r.playlists, playlistRow, 4),

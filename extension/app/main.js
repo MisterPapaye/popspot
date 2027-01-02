@@ -167,7 +167,19 @@ export default class App {
         });
         Main.panel.addToStatusArea(this._ext.uuid, this._indicator,
             this._settings.get_int('panel-index'), this._settings.get_string('panel-box'));
+        this._keepActivitiesFirst();
+        Main.panel._leftBox.disconnectObject(this);
+        Main.panel._leftBox.connectObject('child-added', () => this._keepActivitiesFirst(), this);
         this._syncSession();
+    }
+
+    // Au déverrouillage, GNOME remet l'indicateur des bureaux après les icônes
+    // restées en place, dont celle-ci : le ramener tout à gauche.
+    _keepActivitiesFirst() {
+        const box = Main.panel._leftBox;
+        const activities = Main.panel.statusArea.activities?.container;
+        if (activities?.get_parent() === box && box.get_first_child() !== activities)
+            box.set_child_at_index(activities, 0);
     }
 
     // Nouvelle autorisation Spotify, dans le navigateur.
@@ -195,6 +207,7 @@ export default class App {
     }
 
     disable() {
+        Main.panel._leftBox.disconnectObject(this);
         this._login?.cancel();
         this._login = null;
         Main.sessionMode.disconnectObject(this);
